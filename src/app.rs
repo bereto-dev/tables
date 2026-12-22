@@ -91,6 +91,8 @@ pub struct App {
     /// The rows and columns currently drawn.
     pub band: Band,
     pub prefs: Prefs,
+    /// Something to say about a file, shown in the toolbar.
+    pub notice: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     pub link: crate::sync::Link,
     #[cfg(unix)]
@@ -159,6 +161,7 @@ impl App {
             viewport: [0.0, 0.0, 900.0, 700.0],
             band: Band::default(),
             prefs,
+            notice: None,
             #[cfg(not(target_arch = "wasm32"))]
             link: Default::default(),
             #[cfg(unix)]
@@ -203,6 +206,7 @@ impl App {
         self.popover = None;
         self.hold = None;
         self.tab_from = None;
+        self.notice = None;
         self.scroll.set([0.0, 0.0]);
         self.recalc();
         self.band = grid::band(self);
@@ -244,6 +248,11 @@ impl App {
         self.undeletes.clear();
         let mut doc = self.docs.remove(i);
         doc.modified = now_ms();
+        self.notice = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(file) = &mut doc.file {
+            file.edited = true;
+        }
         if !self.unsaved.contains(&doc.id) {
             self.unsaved.push(doc.id.clone());
         }
@@ -471,6 +480,10 @@ impl App {
             .push((std::mem::replace(&mut doc.sheet, sheet), doc.sel));
         doc.redo.clear();
         doc.select(doc.sel);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(file) = &mut doc.file {
+            file.edited = true;
+        }
         store::save(&mut self.prefs, doc);
         if i == self.open {
             self.recalc();

@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{Cell, Pos, Sheet, Style};
 #[cfg(not(target_arch = "wasm32"))]
+use crate::file::CsvFile;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::sync::Synced;
 
 pub struct Doc {
@@ -23,6 +25,9 @@ pub struct Doc {
     pub undo: Vec<(Sheet, Selection)>,
     pub redo: Vec<(Sheet, Selection)>,
     pub sel: Selection,
+    /// The file it was opened from, which Save writes to. Kept on this machine only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub file: Option<CsvFile>,
 }
 
 /// The active cell, and the opposite corner of the rectangle selected from it.
@@ -52,6 +57,8 @@ impl Doc {
             undo: Vec::new(),
             redo: Vec::new(),
             sel: Selection::cell(Pos::new(0, 0)),
+            #[cfg(not(target_arch = "wasm32"))]
+            file: None,
         }
     }
 
@@ -125,17 +132,40 @@ fn key(id: &str) -> String {
     format!("table.{id}")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn file_key(id: &str) -> String {
+    format!("file.{id}")
+}
+
+/// A table with its tie to a file, if it has one.
+fn doc(prefs: &Prefs, id: &str, saved: Saved) -> Doc {
+    let (title, modified) = (saved.title.clone(), saved.modified);
+    #[allow(unused_mut)]
+    let mut doc = Doc::new(id.into(), title, modified, saved.sheet());
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let file = prefs.get::<String>(&file_key(id));
+        doc.file = file.and_then(|f| serde_json::from_str(&f).ok());
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = prefs;
+    doc
+}
+
 pub fn load(prefs: &Prefs) -> Option<Vec<Doc>> {
     let ids: String = prefs.get(IDS)?;
     let docs = ids.split_whitespace().filter_map(|id| {
         let saved = Saved::parse(&prefs.get::<String>(&key(id))?)?;
-        let (title, modified) = (saved.title.clone(), saved.modified);
-        Some(Doc::new(id.into(), title, modified, saved.sheet()))
+        Some(doc(prefs, id, saved))
     });
     Some(docs.collect())
 }
 
 pub fn save(prefs: &mut Prefs, doc: &Doc) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(Ok(file)) = doc.file.as_ref().map(serde_json::to_string) {
+        prefs.set(&file_key(&doc.id), &file).ok();
+    }
     prefs.set(&key(&doc.id), &Saved::of(doc).json()).is_ok()
 }
 
@@ -181,6 +211,8 @@ pub fn save_ids(prefs: &mut Prefs, docs: &[Doc]) -> bool {
 }
 
 pub fn remove(prefs: &mut Prefs, id: &str) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    prefs.remove(&file_key(id)).ok();
     prefs.remove(&key(id)).is_ok()
 }
 
@@ -213,8 +245,7 @@ pub fn load_deleted(prefs: &mut Prefs, now: i64) -> Vec<Deleted> {
         let saved = prefs.get::<String>(&key(id)).and_then(|s| Saved::parse(&s));
         match saved {
             Some(saved) if now - at < KEEP_MS => {
-                let (title, modified) = (saved.title.clone(), saved.modified);
-                let doc = Doc::new(id.into(), title, modified, saved.sheet());
+                let doc = doc(prefs, id, saved);
                 kept.push(Deleted { doc, at });
             }
             _ => drop(remove(prefs, id)),

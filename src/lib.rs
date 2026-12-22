@@ -10,6 +10,8 @@ mod app;
 mod connect;
 mod edit;
 mod engine;
+#[cfg(not(target_arch = "wasm32"))]
+mod file;
 mod grid;
 #[cfg(unix)]
 mod mcp;
@@ -52,6 +54,13 @@ fn build(init: fn() -> App) -> rune::App<App> {
         .on_quit(leave);
     #[cfg(not(target_arch = "wasm32"))]
     let app = menus().into_iter().fold(app, rune::App::menu_item);
+    // Files opened from Finder, or dropped on the Dock icon.
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = app.on_open_files(|s: &mut App, paths, tx| {
+        for path in paths {
+            s.open_csv(path, tx);
+        }
+    });
     app
 }
 
@@ -84,7 +93,9 @@ fn menus() -> Vec<MenuItem<App>> {
     }
     let items = vec![
         item!("File", "New Table", "new", "cmd+n"),
-        item!("File", "Import CSV…", "import", "cmd+o"),
+        item!("File", "Open CSV…", "open-csv", "cmd+o"),
+        item!("File", "Save", "save-csv", "cmd+s"),
+        item!("File", "Save As…", "save-as", "cmd+shift+s"),
         item!("File", "Export CSV…", "export", "cmd+shift+e"),
         MenuItem::separator().menu("File"),
         item!("File", "Keep Tables in Folder…", "folder"),

@@ -786,6 +786,18 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
             }),
     ));
 
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let status = app.notice.clone().or_else(|| {
+            let file = app.doc().file.as_ref()?;
+            let edited = if file.edited { " — Edited" } else { "" };
+            Some(format!("{}{edited}", file.name()))
+        });
+        if let Some(status) = status {
+            left = left.child(text(status).font(font(12.0, 500.0)).color(t.muted));
+        }
+    }
+
     let format_name = match app.shown_format() {
         Format::Auto => "Automatic",
         Format::Number => "Number",

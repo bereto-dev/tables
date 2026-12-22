@@ -73,6 +73,10 @@ impl App {
             let id = match (c, shift) {
                 ('n', false) => "new",
                 ('\\', _) => "sidebar",
+                // These work while typing: the entry is kept first.
+                ('o', false) => "open-csv",
+                ('s', false) => "save-csv",
+                ('s', true) => "save-as",
                 _ if tx.text_focused() => return false,
                 ('z', false) => "undo",
                 ('z', true) | ('y', _) => "redo",
@@ -214,7 +218,11 @@ impl App {
             "fill-right" => self.fill_edge(false, tx),
             "copy-csv" => tx.copy(self.csv()),
             #[cfg(not(target_arch = "wasm32"))]
-            "import" => self.import(tx),
+            "open-csv" => self.pick_csv(tx),
+            #[cfg(not(target_arch = "wasm32"))]
+            "save-csv" => self.save_csv(tx),
+            #[cfg(not(target_arch = "wasm32"))]
+            "save-as" => self.save_csv_as(tx),
             #[cfg(not(target_arch = "wasm32"))]
             "export" => self.export(tx),
             #[cfg(not(target_arch = "wasm32"))]
@@ -477,41 +485,6 @@ impl App {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn import(&mut self, tx: &mut Tx) {
-        let options = rune::FileDialogOptions {
-            title: "Import CSV".into(),
-            filters: vec![(
-                "Tables".into(),
-                vec!["csv".into(), "tsv".into(), "txt".into()],
-            )],
-            ..Default::default()
-        };
-        tx.open_file(options, |s: &mut Self, picked, tx| {
-            let Ok(Some(path)) = picked else { return };
-            let Ok(text) = std::fs::read(&path) else {
-                return;
-            };
-            let text = String::from_utf8_lossy(&text);
-            let sep = if path.extension().is_some_and(|e| e == "csv") {
-                ','
-            } else {
-                '\t'
-            };
-            let mut sheet = crate::engine::Sheet::default();
-            for (r, row) in delimited::read(&text, sep).iter().enumerate() {
-                for (c, input) in row.iter().enumerate().filter(|(_, i)| !i.is_empty()) {
-                    sheet.enter(Pos::new(c as u32, r as u32), input);
-                }
-            }
-            sheet.header = true;
-            let title = path
-                .file_stem()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            s.new_doc(&title, sheet, tx);
-        });
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
     fn export(&mut self, tx: &mut Tx) {
         let name = if self.doc().title.is_empty() {
             "Untitled"
@@ -642,7 +615,9 @@ pub fn more_menu(app: &App) -> PopupMenu {
     let m = add_sorts(m, app).separator();
     #[cfg(not(target_arch = "wasm32"))]
     let m = m
-        .item(PopupItem::new("import", "Import CSV…"))
+        .item(PopupItem::new("open-csv", "Open CSV…"))
+        .item(PopupItem::new("save-csv", "Save"))
+        .item(PopupItem::new("save-as", "Save As…"))
         .item(PopupItem::new("export", "Export CSV…"));
     m.item(PopupItem::new("copy-csv", "Copy Table as CSV"))
         .separator()

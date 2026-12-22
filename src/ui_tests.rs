@@ -811,3 +811,91 @@ fn a_press_connects_an_installed_app_and_another_disconnects_it() {
     assert!(!std::fs::read_to_string(&kept).unwrap().contains("Tables"));
     std::fs::remove_dir_all(&home).ok();
 }
+
+/// A file in a folder of its own, removed when the test ends.
+struct TempFile(std::path::PathBuf);
+
+impl TempFile {
+    fn new(name: &str, text: &str) -> Self {
+        let test = std::thread::current().name().unwrap().replace(':', "-");
+        let dir = std::env::temp_dir().join(format!("tables-{}-{test}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(name), text).unwrap();
+        Self(dir.join(name))
+    }
+
+    fn text(&self) -> String {
+        std::fs::read_to_string(&self.0).unwrap()
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(self.0.parent().unwrap()).ok();
+    }
+}
+
+impl Window {
+    fn open_file(&mut self, file: &TempFile) {
+        self.rt.update(|app, tx| app.open_csv(&file.0, tx));
+        self.frames(2);
+    }
+}
+
+#[test]
+fn a_csv_is_saved_back_in_the_shape_it_was_read_in() {
+    let text = "\u{feff}Code;Day;Price\r\n007;2026-01-05;1,5\r\n";
+    let file = TempFile::new("prices.csv", text);
+    let mut w = Window::open();
+    w.open_file(&file);
+    assert_eq!(w.rt.state.doc().title, "prices");
+    assert_eq!(w.input("A2"), "007");
+    // Saving an untouched file changes nothing.
+    w.cmd('s');
+    assert_eq!(file.text(), text);
+    w.click_cell("A3");
+    w.keys("008\t\t=1+2\n");
+    w.cmd('s');
+    assert_eq!(file.text(), format!("{text}008;;3\r\n"));
+    assert!(!w.rt.state.doc().file.as_ref().unwrap().edited);
+}
+
+#[test]
+fn saving_keeps_the_entry_still_being_typed() {
+    let file = TempFile::new("a.csv", "x\n");
+    let mut w = Window::open();
+    w.open_file(&file);
+    w.click_cell("A2");
+    w.keys("y");
+    w.cmd('s');
+    assert_eq!(file.text(), "x\ny\n");
+}
+
+#[test]
+fn another_apps_change_is_not_written_over() {
+    let file = TempFile::new("a.csv", "x\n");
+    let mut w = Window::open();
+    w.open_file(&file);
+    w.click_cell("A2");
+    w.keys("mine\n");
+    std::fs::write(&file.0, "theirs\n").unwrap();
+    w.cmd('s');
+    assert_eq!(file.text(), "theirs\n");
+    assert!(w.rt.state.notice.is_some());
+    // Opening it again takes their version, and Undo gives back mine.
+    let tables = w.rt.state.docs.len();
+    w.open_file(&file);
+    assert_eq!((w.rt.state.docs.len(), w.input("A1")), (tables, "theirs"));
+    w.cmd('z');
+    assert_eq!((w.input("A1"), w.input("A2")), ("x", "mine"));
+}
+
+#[test]
+fn a_file_that_is_not_utf_8_is_only_copied() {
+    let file = TempFile::new("a.csv", "");
+    std::fs::write(&file.0, b"caf\xe9\n").unwrap();
+    let mut w = Window::open();
+    w.open_file(&file);
+    assert!(w.rt.state.doc().file.is_none());
+    assert!(w.rt.state.notice.is_some());
+}
